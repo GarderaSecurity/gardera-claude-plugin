@@ -253,9 +253,8 @@ Remediation:
 
 [For the lead of a common fix only. A covered finding gets NO block of its own: it is named here.]
 Common fix: <the common fix's comment>
-This one change also closes these findings; do not fix them separately:
-  <every other descriptor in common_fix.finding_descriptors, one per line>
-Covered findings in this plan (report each with the lead's outcome):
+Closes <finding_count> findings in all: this one, the covered findings below, and <extra> more that are not in this brief.
+Covered findings in this plan (do not fix them separately; report each with the lead's outcome):
   <descriptor of each covered top 5 finding, one per line>
 Edits (each text is in a fenced block, exactly as stored, with no indentation added):
   <for each file edit and each edit in it:>
@@ -304,7 +303,7 @@ Violated controls:
 5. For each finding above, apply the fix and commit (one commit per fix: one per finding, and one for a common fix however many findings it closes):
    - Dependency: Edit the manifest to change `<package_version>` → `<suggested_fix_version>`. Then regenerate the lockfile via Bash (`npm install`, `pip install -r requirements.txt`, `cargo update -p <pkg>`, `go mod tidy`, whichever applies). If lockfile regeneration fails, revert the edit, do not commit, mark this finding `lockfile_failure` with the Bash error, and continue.
    - IaC / Code: open the file, locate the original code from `Original code` at `<start_line>–<end_line>`, apply the change implied by `Remediation`. Preserve indentation and surrounding context.
-   - Common fix: apply the stored `Edits` instead of working the change out, once. For each edit, find its `Replace` text in the file and put the `With` text in its place, keeping the file's own indentation. Line numbers are from when the fix was written: use them only to choose between matches, taking the occurrence nearest the stored lines. An edit with an empty `Replace` inserts its `With` text at the stored start line. If a `Replace` text is not in the file, or occurs several times with none near the stored lines, the code has moved on: apply none of this fix's edits, revert any already made, and mark the lead and every covered finding `stored_fix_outdated`. Otherwise make ONE commit: `git commit -m "fix: <common fix comment> (Gardera common fix)"` with a body `Closes Gardera findings:` and one descriptor per line. Report each of those descriptors as `committed` in FINDINGS. Whatever happens to this commit later (step 6) happens to the lead and every covered finding alike.
+   - Common fix: apply the stored `Edits` instead of working the change out, once. For each edit, find its `Replace` text in the file and put the `With` text in its place, keeping the file's own indentation. Line numbers are from when the fix was written: use them only to choose between matches, taking the occurrence nearest the stored lines. An edit with an empty `Replace` inserts its `With` text at the stored start line. If a `Replace` text is not in the file, or occurs several times with none near the stored lines, the code has moved on: apply none of this fix's edits, revert any already made, and mark the lead and every covered finding `stored_fix_outdated`. Otherwise make ONE commit: `git commit -m "fix: <common fix comment> (Gardera common fix)"` with a body `Closes Gardera findings:`, one line per descriptor of the lead and the covered findings in this plan, then `and <extra> more with the same root cause` when `extra` > 0. Report the lead and each covered finding in this plan as `committed` in FINDINGS, and no other descriptor: the findings outside the plan are a count, never a list. Whatever happens to this commit later (step 6) happens to the lead and every covered finding alike.
    - Secret: replace the value at `<start_line>–<end_line>` with a placeholder like `"<set via env var>"`. If the adjacent lines hold the other half of the same credential (e.g. the secret key paired with an access key id), replace those values too and say so in NOTES. Never print the secret values in your output or the commit message. Include `TODO: rotate <package_name or descriptor>` in the commit message body.
    - EOL: bump the version pin per `Remediation`. Note breaking-change risk in the commit body.
    - Cloud security: the fix lives in this repo's IaC (Terraform, CloudFormation, K8s YAML, etc.). Locate the resource definition:
@@ -355,7 +354,7 @@ Aggregate the subagent reports into one display. Per repo:
   notes: <subagent's NOTES section, if any>
 ```
 
-For a common fix that landed, add one line: `common fix: closes <finding_count> findings (<extra> outside this list)`, so the developer knows the change reaches further than the findings shown. A `stored_fix_outdated` finding needs a fresh fix from Gardera: say that `rescan_finding` re-judges it against the current code.
+For a common fix that landed, add one line: `common fix: closes <finding_count> findings (<extra> outside this list)`, so the developer knows the change reaches further than the findings shown. The findings outside the list appear only as that count, here and in the PR body: never list or describe them. A `stored_fix_outdated` finding needs a fresh fix from Gardera: say that `rescan_finding` re-judges it against the current code.
 
 List any findings that did not land, copying the reason verbatim from each subagent's `FINDINGS` block (`dirty_tree`, `lockfile_failure: ...`, `verify_failed_reverted`, `iac_not_found_in_repo`, `stored_fix_outdated`, etc.). A covered finding always carries its lead's reason. Also include pre-spawn skips: `repo_not_cloned`, `clone_failed` (a covered finding takes these from its lead's repo, which is its own), `no_iac_source` (cloud finding the developer skipped at Step 4.5), `not_iac_fixable: <action>` (cloud finding whose remediation isn't expressible as IaC — surface the one-line manual action prominently so the developer can act on it), and anything filtered out at Step 3.
 
@@ -377,6 +376,7 @@ Ask once with a menu: `Open PRs for these branches?` Options: `Yes, all <N>`, `N
 
      - **[<SEVERITY> · <fix-type>] <summary>** — `<file or package>`, <SLA segment if any>
        <finding url from get_findings, verbatim>
+       <for the lead of a common fix only: "One change for a shared root cause: closes <finding_count> findings, <extra> of them not listed here.">
      ...
 
      ## Manual follow-up
