@@ -115,9 +115,14 @@ For the selected findings, call `get_findings([descriptor1, descriptor2, ...])` 
 
 Some organizations group AI SAST findings by root cause, and a group gets one common fix: one change that closes several findings. `get_findings` then returns `common_fix` on that fix, inside the finding's `codeFixes`, with `finding_descriptors` (the open findings the same edits close, this one first, at most 50) and `finding_count` (the whole number). Most organizations have no grouping: no fix has `common_fix`, and everything below works as it always did.
 
-For each finding with a fix that has `common_fix` (if it has several such fixes, take the first; that fix is the one to apply, not any other in `codeFixes`):
-- The findings in its `finding_descriptors` share one fix. Call the first of them in the top 5 the lead; every other one in the top 5 is covered by the lead. Two findings belong to the same fix only when their `finding_descriptors` hold the same set.
-- Count the findings it closes that are NOT in the top 5 as `extra` (`finding_count` minus those in the top 5). Do not fetch them and do not add them to the plan: the fix closes them as a side effect.
+A common fix is identified by its finding's `root_cause.id` together with `common_fix.part`. Two findings share a common fix only when both values are equal. Do not compare their `finding_descriptors`: each list starts with its own finding and is cut at 50, so two lists of one fix differ. A group's fix can come in parts (part 1, 2, 3); each part is a common fix of its own and closes only its own findings.
+
+For each common fix among the top 5:
+- The lead is the first finding in plan order that carries it. Every other top 5 finding that carries it is covered by the lead.
+- `extra` is `finding_count` minus the number of top 5 findings that carry it (the lead included). Do not fetch those other findings and do not add them to the plan: the fix closes them as a side effect.
+- A finding that carries several fixes with `common_fix` belongs to each of them. Plan each as its own common fix.
+
+Only a common fix is applied from its stored edits. Every other finding is fixed from its remediation as before, also when it has stored `codeFixes`.
 
 Also call `get_repositories` once with the `asset_id`s of every repo that appears in the findings, to obtain each repo's `default_branch` for the subagent briefs and PR targets.
 
@@ -166,7 +171,7 @@ Rules:
   When ambiguous (e.g. a tag change on a possibly-unmanaged resource), prefer `IaC` and let the subagent's `git grep` decide whether the resource is actually IaC-managed in the chosen repo.
   Findings marked `Manual` are skipped at Step 4.5 (no repo prompt) and surface in Step 6 as `not_iac_fixable: <action>`.
 - Coverage relationships (one fix closes multiple findings) collapse to a single bold line, no What/Fix or code block: `**<N>. [<SEVERITY> · <fix-type>] <summary>** — covered by #<other>`
-- A common fix (see *Common fixes*) is such a relationship. Use `common fix` as the lead's `<fix-type>`, and add one line under the lead's header: `One change closes <finding_count> findings: #<N>, #<M>` listing the plan numbers it covers, followed by ` and <extra> more outside this list` when `extra` > 0. Render `root_cause.title` and `root_cause.cause` as `**Root cause:** <title>. <cause>` above `**What it is:**`. Every covered finding collapses to the single `covered by #<lead>` line.
+- A common fix (see *Common fixes*) is such a relationship. Use `common fix` as the lead's `<fix-type>`, and add one line under the lead's header. When it covers other plan findings: `One change closes <finding_count> findings: this one, #<M>, #<K>` (the covered plan numbers), followed by ` and <extra> more outside this list` when `extra` > 0. When the lead is the only one in the plan: `One change closes <finding_count> findings: this one and <extra> more outside this list`. When `root_cause.title` is set, render `**Root cause:** <title>. <cause>` above `**What it is:**`; omit the line otherwise. Every covered finding collapses to the single `covered by #<lead>` line.
 - Omit `**What it is:** ...`, `**Fix:** ...`, or `**Affected code:** ...` entirely if the source field is empty.
 - One blank line between findings, two between repos.
 - Local state warnings: for each repo in the plan that is already cloned at `<workspace>/<slug>`, run `git -C <path> status --porcelain` and `git -C <path> branch --show-current`. After the plan, add one short line per repo whose tree is dirty, whose current branch is not `<default_branch>`, or which has no `origin` remote, so the developer knows before confirming. Say nothing for clean repos.
@@ -177,7 +182,7 @@ Ask with a menu: `Fix all <N>?` Options: `Fix all <N> (Recommended)`, `Pick whic
 
 On `Pick which to fix`, ask a multi-select question per repo in a single `AskUserQuestion` call: question `Which findings in <slug>?`, one option per finding with label `#<N> <short summary>` and description `<SEVERITY> · <fix-type> · <file or package>`. Preselect nothing. Split a repo with more than 4 findings across two questions per the multi-select rule. Resolve to the final list of findings to apply. If nothing is selected, stop with `Nothing selected.`
 
-A common fix is applied whole or not at all. If the developer picks a covered finding but not its lead, apply the lead's common fix and say so in one line; if they pick the lead, its covered findings come with it.
+A common fix is applied whole or not at all. If the developer picks a covered finding but not its lead, apply the lead's common fix and say so in one line; if they pick the lead, its covered findings come with it. A group's findings are always in one repository, so a lead and its covered findings share a subagent.
 
 ## Step 4.5: Locate the IaC repo for each cloud finding
 
@@ -246,19 +251,23 @@ Description:
 Remediation:
 <remediation verbatim>
 
-[For a finding with stored code fix edits (`codeFixes[].fileEdits`), which every common fix has. Use the fix with `common_fix` when there is one, else the first:]
-Stored fix: <that fix's comment>
-Edits:
-  <for each file edit and each edit in it:>
-  <filePath>:<startLine>–<endLine>  <description>
-  Replace:
-  <oldContent verbatim, indented>
-  With:
-  <newContent verbatim, indented>
-
-[For the lead of a common fix only:]
-Common fix: this one change also closes these findings; do not fix them separately:
+[For the lead of a common fix only. A covered finding gets NO block of its own: it is named here.]
+Common fix: <the common fix's comment>
+This one change also closes these findings; do not fix them separately:
   <every other descriptor in common_fix.finding_descriptors, one per line>
+Covered findings in this plan (report each with the lead's outcome):
+  <descriptor of each covered top 5 finding, one per line>
+Edits (each text is in a fenced block, exactly as stored, with no indentation added):
+  <for each file edit and each edit in it:>
+  File: <filePath>, lines <startLine>–<endLine>: <description>
+  Replace:
+  ```
+  <oldContent verbatim>
+  ```
+  With:
+  ```
+  <newContent verbatim>
+  ```
 
 [For dependency findings only:]
 Package: <package_name>
@@ -292,21 +301,20 @@ Violated controls:
    Do not run `git fetch`; work with what is local.
 3. Pick a branch name. Start with `<branch-name>`. If `git rev-parse --verify <branch-name>` succeeds (the branch already exists, locally or as a remote-tracking ref), append a numeric suffix and try again: `<branch-name>-2`, `<branch-name>-3`, etc., until you find one that doesn't exist. Then run `git checkout -b <final-branch-name> <BASE>`. Use the final name in your return report.
 4. Verify baseline. Determine VERIFY_CMD: a typecheck or lint command that already runs in this repo in under 30 seconds, found in `package.json` scripts, `pyproject.toml`, `Makefile`, or the CI config (`.github/workflows/*.yml`, `bitbucket-pipelines.yml`, `.gitlab-ci.yml`, `azure-pipelines.yml`). Use it only if its tool is already available (on PATH, in the project's `node_modules/.bin`, `.venv/bin`, or equivalent). Never install a linter or formatter to run verify. If no such command exists or its tool is missing, VERIFY_CMD is empty and verify is `skipped`. Otherwise run VERIFY_CMD once now, before any edit, and save its exit code and output as BASELINE.
-5. For each finding above, apply the fix and commit (one commit per finding):
+5. For each finding above, apply the fix and commit (one commit per fix: one per finding, and one for a common fix however many findings it closes):
    - Dependency: Edit the manifest to change `<package_version>` → `<suggested_fix_version>`. Then regenerate the lockfile via Bash (`npm install`, `pip install -r requirements.txt`, `cargo update -p <pkg>`, `go mod tidy`, whichever applies). If lockfile regeneration fails, revert the edit, do not commit, mark this finding `lockfile_failure` with the Bash error, and continue.
    - IaC / Code: open the file, locate the original code from `Original code` at `<start_line>–<end_line>`, apply the change implied by `Remediation`. Preserve indentation and surrounding context.
-   - Code with `Edits`: apply the stored edits instead of working the change out. For each edit, find its `Replace` text in the file and put the `With` text in its place. Line numbers are from when the fix was written, so match on the text, not the numbers. If a `Replace` text is not in the file, the code has moved on: apply none of this finding's edits, revert any already made, mark the finding `stored_fix_outdated`, and continue.
-   - Common fix: apply its edits once and make ONE commit for it, naming every finding it closes in the commit body (`Closes Gardera findings:` and one descriptor per line). Report each of those descriptors as `committed` in FINDINGS. Never apply the same edits again for a covered finding.
+   - Common fix: apply the stored `Edits` instead of working the change out, once. For each edit, find its `Replace` text in the file and put the `With` text in its place, keeping the file's own indentation. Line numbers are from when the fix was written: use them only to choose between matches, taking the occurrence nearest the stored lines. An edit with an empty `Replace` inserts its `With` text at the stored start line. If a `Replace` text is not in the file, or occurs several times with none near the stored lines, the code has moved on: apply none of this fix's edits, revert any already made, and mark the lead and every covered finding `stored_fix_outdated`. Otherwise make ONE commit: `git commit -m "fix: <common fix comment> (Gardera common fix)"` with a body `Closes Gardera findings:` and one descriptor per line. Report each of those descriptors as `committed` in FINDINGS. Whatever happens to this commit later (step 6) happens to the lead and every covered finding alike.
    - Secret: replace the value at `<start_line>–<end_line>` with a placeholder like `"<set via env var>"`. If the adjacent lines hold the other half of the same credential (e.g. the secret key paired with an access key id), replace those values too and say so in NOTES. Never print the secret values in your output or the commit message. Include `TODO: rotate <package_name or descriptor>` in the commit message body.
    - EOL: bump the version pin per `Remediation`. Note breaking-change risk in the commit body.
    - Cloud security: the fix lives in this repo's IaC (Terraform, CloudFormation, K8s YAML, etc.). Locate the resource definition:
      1. Run `git grep -l '<external_id>' || git grep -l '<name>'` (substituting the cloud finding's primary resource fields) to find candidate IaC files.
      2. If zero matches, mark the finding as `iac_not_found_in_repo` and continue. Do not commit a placeholder.
      3. If one or more matches, locate the resource definition (Terraform `resource "..."`, K8s `kind: ...`, CloudFormation `Resources: ...`) and apply the change implied by `Remediation`. Preserve indentation and surrounding context.
-   - Commit: `git commit -m "fix: <summary> (Gardera <descriptor>)"`. One commit per finding.
+   - Commit (every fix except a common fix, which has its own message above): `git commit -m "fix: <summary> (Gardera <descriptor>)"`. One commit per finding.
 6. Verify against baseline. If VERIFY_CMD is empty, verify is `skipped`. Otherwise run it once more after all commits and compare with BASELINE:
    - Baseline passed, now passes → `pass`.
-   - Baseline passed, now fails → `fail`. If the last commit is a SAST (code) commit, run `git revert HEAD --no-edit` and mark that finding `verify_failed_reverted`. For other types, mark `verify_failed_kept` and leave the commit.
+   - Baseline passed, now fails → `fail`. If the last commit is a SAST (code) commit, run `git revert HEAD --no-edit` and mark that finding `verify_failed_reverted`; when it is a common fix commit, mark every finding it closes. For other types, mark `verify_failed_kept` and leave the commit.
    - Baseline failed, now fails with the same set of error lines (compare after stripping timestamps and durations) → `pass_preexisting_failures`. Do not mark any finding failed; mention the pre-existing failures in NOTES in one line.
    - Baseline failed, now fails with new error lines → `fail`, apply the same revert/keep rule as above, and list only the NEW error lines in NOTES.
    Additionally, if the repo contains `*.tf` files, `terraform` is on PATH, and at least one cloud_security commit landed, run `terraform fmt -check -recursive` once; on failure, mark all cloud_security commits in this repo `verify_failed_kept` (don't revert — fmt failures are formatting, not correctness).
@@ -349,7 +357,7 @@ Aggregate the subagent reports into one display. Per repo:
 
 For a common fix that landed, add one line: `common fix: closes <finding_count> findings (<extra> outside this list)`, so the developer knows the change reaches further than the findings shown. A `stored_fix_outdated` finding needs a fresh fix from Gardera: say that `rescan_finding` re-judges it against the current code.
 
-List any findings that did not land, copying the reason verbatim from each subagent's `FINDINGS` block (`dirty_tree`, `lockfile_failure: ...`, `verify_failed_reverted`, `iac_not_found_in_repo`, `stored_fix_outdated`, etc.). Also include pre-spawn skips: `repo_not_cloned`, `clone_failed`, `no_iac_source` (cloud finding the developer skipped at Step 4.5), `not_iac_fixable: <action>` (cloud finding whose remediation isn't expressible as IaC — surface the one-line manual action prominently so the developer can act on it), and anything filtered out at Step 3.
+List any findings that did not land, copying the reason verbatim from each subagent's `FINDINGS` block (`dirty_tree`, `lockfile_failure: ...`, `verify_failed_reverted`, `iac_not_found_in_repo`, `stored_fix_outdated`, etc.). A covered finding always carries its lead's reason. Also include pre-spawn skips: `repo_not_cloned`, `clone_failed` (a covered finding takes these from its lead's repo, which is its own), `no_iac_source` (cloud finding the developer skipped at Step 4.5), `not_iac_fixable: <action>` (cloud finding whose remediation isn't expressible as IaC — surface the one-line manual action prominently so the developer can act on it), and anything filtered out at Step 3.
 
 If any committed finding is a secret, add one prominent line after the summary: the credential is still valid until rotated, and removing it from the tree does not remove it from history.
 
