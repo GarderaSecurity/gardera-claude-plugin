@@ -99,8 +99,10 @@ If absent, look for likely candidates first: run `ls -d ~/src ~/code ~/projects 
 Call `list_findings` with:
 - Scope: from Step 0, pass either `team_ids: <scope_value>` (Branch A) or `repository_ids: <scope_value>` (Branch B). Use whichever matches the resolved `scope_kind`.
 - `type`:
-  - `scope_kind == "team"` → `["code", "infrastructure_as_code", "eol", "dependency", "secret", "cloud_security"]`
-  - `scope_kind == "repo"` → `["code", "infrastructure_as_code", "eol", "dependency", "secret"]` (cloud findings aren't tied to repos in the backend, so they only surface under team scope)
+  - `scope_kind == "team"` → `["code", "deep_code", "infrastructure_as_code", "eol", "dependency", "secret", "cloud_security"]`
+  - `scope_kind == "repo"` → `["code", "deep_code", "infrastructure_as_code", "eol", "dependency", "secret"]` (cloud findings aren't tied to repos in the backend, so they only surface under team scope)
+
+  `deep_code` findings are the AI SAST findings (`get_findings` returns their type as `DeepCode`). Treat them as code findings everywhere below.
 - `status`: `"OPEN"`
 - `order_by`: `"priorityScore"` - Don't filter by severity separately.
 - `limit`: 5
@@ -108,6 +110,14 @@ Call `list_findings` with:
 If zero findings come back, tell the developer "No open fixable findings in <scope>." (substituting the team name or repo name) and stop. Otherwise proceed with however many came back (1–5).
 
 For the selected findings, call `get_findings([descriptor1, descriptor2, ...])` with all descriptors in a single batched call to pull full finding details.
+
+### Common fixes
+
+Some organizations group AI SAST findings by root cause, and a group gets one common fix: one change that closes several findings. `get_findings` then returns `common_fix` on each finding that fix closes, with `finding_descriptors` (every open finding the same edits close, this one first) and `finding_count`, and the edits themselves in `codeFixes`. Most organizations have no grouping: no finding has `common_fix`, and everything below works as it always did.
+
+For each finding with `common_fix`:
+- The findings in its `finding_descriptors` share one fix. Call the first of them in the top 5 the lead; every other one in the top 5 is covered by the lead. Two findings belong to the same fix only when their `finding_descriptors` hold the same set.
+- Count the descriptors that are NOT in the top 5 as `extra`. Do not fetch them and do not add them to the plan: the fix closes them as a side effect.
 
 Also call `get_repositories` once with the `asset_id`s of every repo that appears in the findings, to obtain each repo's `default_branch` for the subagent briefs and PR targets.
 
@@ -156,6 +166,7 @@ Rules:
   When ambiguous (e.g. a tag change on a possibly-unmanaged resource), prefer `IaC` and let the subagent's `git grep` decide whether the resource is actually IaC-managed in the chosen repo.
   Findings marked `Manual` are skipped at Step 4.5 (no repo prompt) and surface in Step 6 as `not_iac_fixable: <action>`.
 - Coverage relationships (one fix closes multiple findings) collapse to a single bold line, no What/Fix or code block: `**<N>. [<SEVERITY> · <fix-type>] <summary>** — covered by #<other>`
+- A common fix (see *Common fixes*) is such a relationship. Use `common fix` as the lead's `<fix-type>`, and add one line under the lead's header: `One change closes <finding_count> findings: #<N>, #<M>` listing the plan numbers it covers, followed by ` and <extra> more outside this list` when `extra` > 0. Render `root_cause.title` and `root_cause.cause` as `**Root cause:** <title>. <cause>` above `**What it is:**`. Every covered finding collapses to the single `covered by #<lead>` line.
 - Omit `**What it is:** ...`, `**Fix:** ...`, or `**Affected code:** ...` entirely if the source field is empty.
 - One blank line between findings, two between repos.
 - Local state warnings: for each repo in the plan that is already cloned at `<workspace>/<slug>`, run `git -C <path> status --porcelain` and `git -C <path> branch --show-current`. After the plan, add one short line per repo whose tree is dirty, whose current branch is not `<default_branch>`, or which has no `origin` remote, so the developer knows before confirming. Say nothing for clean repos.
@@ -165,6 +176,8 @@ Rules:
 Ask with a menu: `Fix all <N>?` Options: `Fix all <N> (Recommended)`, `Pick which to fix`.
 
 On `Pick which to fix`, ask a multi-select question per repo in a single `AskUserQuestion` call: question `Which findings in <slug>?`, one option per finding with label `#<N> <short summary>` and description `<SEVERITY> · <fix-type> · <file or package>`. Preselect nothing. Split a repo with more than 4 findings across two questions per the multi-select rule. Resolve to the final list of findings to apply. If nothing is selected, stop with `Nothing selected.`
+
+A common fix is applied whole or not at all. If the developer picks a covered finding but not its lead, apply the lead's common fix and say so in one line; if they pick the lead, its covered findings come with it.
 
 ## Step 4.5: Locate the IaC repo for each cloud finding
 
@@ -233,6 +246,20 @@ Description:
 Remediation:
 <remediation verbatim>
 
+[For a finding with stored code fix edits (`codeFixes[].fileEdits`), which every common fix has:]
+Stored fix: <codeFixes[0].comment>
+Edits:
+  <for each file edit and each edit in it:>
+  <filePath>:<startLine>–<endLine>  <description>
+  Replace:
+  <oldContent verbatim, indented>
+  With:
+  <newContent verbatim, indented>
+
+[For the lead of a common fix only:]
+Common fix: this one change also closes these findings; do not fix them separately:
+  <every other descriptor in common_fix.finding_descriptors, one per line>
+
 [For dependency findings only:]
 Package: <package_name>
 Current version: <package_version>
@@ -268,6 +295,8 @@ Violated controls:
 5. For each finding above, apply the fix and commit (one commit per finding):
    - Dependency: Edit the manifest to change `<package_version>` → `<suggested_fix_version>`. Then regenerate the lockfile via Bash (`npm install`, `pip install -r requirements.txt`, `cargo update -p <pkg>`, `go mod tidy`, whichever applies). If lockfile regeneration fails, revert the edit, do not commit, mark this finding `lockfile_failure` with the Bash error, and continue.
    - IaC / Code: open the file, locate the original code from `Original code` at `<start_line>–<end_line>`, apply the change implied by `Remediation`. Preserve indentation and surrounding context.
+   - Code with `Edits`: apply the stored edits instead of working the change out. For each edit, find its `Replace` text in the file and put the `With` text in its place. Line numbers are from when the fix was written, so match on the text, not the numbers. If a `Replace` text is not in the file, the code has moved on: apply none of this finding's edits, revert any already made, mark the finding `stored_fix_outdated`, and continue.
+   - Common fix: apply its edits once and make ONE commit for it, naming every finding it closes in the commit body (`Closes Gardera findings:` and one descriptor per line). Report each of those descriptors as `committed` in FINDINGS. Never apply the same edits again for a covered finding.
    - Secret: replace the value at `<start_line>–<end_line>` with a placeholder like `"<set via env var>"`. If the adjacent lines hold the other half of the same credential (e.g. the secret key paired with an access key id), replace those values too and say so in NOTES. Never print the secret values in your output or the commit message. Include `TODO: rotate <package_name or descriptor>` in the commit message body.
    - EOL: bump the version pin per `Remediation`. Note breaking-change risk in the commit body.
    - Cloud security: the fix lives in this repo's IaC (Terraform, CloudFormation, K8s YAML, etc.). Locate the resource definition:
@@ -295,7 +324,7 @@ BASE: <BASE>
 COMMITS: <N>
 VERIFY: pass | pass_preexisting_failures | fail | skipped | not_applicable
 FINDINGS:
-  <descriptor1>: committed | lockfile_failure: <error> | verify_failed_reverted | verify_failed_kept | dirty_tree | iac_not_found_in_repo | skipped: <reason>
+  <descriptor1>: committed | lockfile_failure: <error> | verify_failed_reverted | verify_failed_kept | dirty_tree | iac_not_found_in_repo | stored_fix_outdated | skipped: <reason>
   <descriptor2>: ...
 NOTES:
   <free-form notes about anything the main session should know — peer-dep conflicts, breaking-change risk for EOL, pre-existing verify failures, extra secret lines replaced, etc.>
@@ -318,7 +347,9 @@ Aggregate the subagent reports into one display. Per repo:
   notes: <subagent's NOTES section, if any>
 ```
 
-List any findings that did not land, copying the reason verbatim from each subagent's `FINDINGS` block (`dirty_tree`, `lockfile_failure: ...`, `verify_failed_reverted`, `iac_not_found_in_repo`, etc.). Also include pre-spawn skips: `repo_not_cloned`, `clone_failed`, `no_iac_source` (cloud finding the developer skipped at Step 4.5), `not_iac_fixable: <action>` (cloud finding whose remediation isn't expressible as IaC — surface the one-line manual action prominently so the developer can act on it), and anything filtered out at Step 3.
+For a common fix that landed, add one line: `common fix: closes <finding_count> findings (<extra> outside this list)`, so the developer knows the change reaches further than the findings shown. A `stored_fix_outdated` finding needs a fresh fix from Gardera: say that `rescan_finding` re-judges it against the current code.
+
+List any findings that did not land, copying the reason verbatim from each subagent's `FINDINGS` block (`dirty_tree`, `lockfile_failure: ...`, `verify_failed_reverted`, `iac_not_found_in_repo`, `stored_fix_outdated`, etc.). Also include pre-spawn skips: `repo_not_cloned`, `clone_failed`, `no_iac_source` (cloud finding the developer skipped at Step 4.5), `not_iac_fixable: <action>` (cloud finding whose remediation isn't expressible as IaC — surface the one-line manual action prominently so the developer can act on it), and anything filtered out at Step 3.
 
 If any committed finding is a secret, add one prominent line after the summary: the credential is still valid until rotated, and removing it from the tree does not remove it from history.
 
