@@ -113,11 +113,11 @@ For the selected findings, call `get_findings([descriptor1, descriptor2, ...])` 
 
 ### Common fixes
 
-Some organizations group AI SAST findings by root cause, and a group gets one common fix: one change that closes several findings. `get_findings` then returns `common_fix` on each finding that fix closes, with `finding_descriptors` (every open finding the same edits close, this one first) and `finding_count`, and the edits themselves in `codeFixes`. Most organizations have no grouping: no finding has `common_fix`, and everything below works as it always did.
+Some organizations group AI SAST findings by root cause, and a group gets one common fix: one change that closes several findings. `get_findings` then returns `common_fix` on that fix, inside the finding's `codeFixes`, with `finding_descriptors` (the open findings the same edits close, this one first, at most 50) and `finding_count` (the whole number). Most organizations have no grouping: no fix has `common_fix`, and everything below works as it always did.
 
-For each finding with `common_fix`:
+For each finding with a fix that has `common_fix` (if it has several such fixes, take the first; that fix is the one to apply, not any other in `codeFixes`):
 - The findings in its `finding_descriptors` share one fix. Call the first of them in the top 5 the lead; every other one in the top 5 is covered by the lead. Two findings belong to the same fix only when their `finding_descriptors` hold the same set.
-- Count the descriptors that are NOT in the top 5 as `extra`. Do not fetch them and do not add them to the plan: the fix closes them as a side effect.
+- Count the findings it closes that are NOT in the top 5 as `extra` (`finding_count` minus those in the top 5). Do not fetch them and do not add them to the plan: the fix closes them as a side effect.
 
 Also call `get_repositories` once with the `asset_id`s of every repo that appears in the findings, to obtain each repo's `default_branch` for the subagent briefs and PR targets.
 
@@ -246,8 +246,8 @@ Description:
 Remediation:
 <remediation verbatim>
 
-[For a finding with stored code fix edits (`codeFixes[].fileEdits`), which every common fix has:]
-Stored fix: <codeFixes[0].comment>
+[For a finding with stored code fix edits (`codeFixes[].fileEdits`), which every common fix has. Use the fix with `common_fix` when there is one, else the first:]
+Stored fix: <that fix's comment>
 Edits:
   <for each file edit and each edit in it:>
   <filePath>:<startLine>–<endLine>  <description>
