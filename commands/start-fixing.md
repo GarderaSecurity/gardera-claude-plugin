@@ -101,7 +101,7 @@ Call `list_findings` with:
 - `type`:
   - `scope_kind == "team"` → `["code", "infrastructure_as_code", "eol", "dependency", "secret", "cloud_security"]`
   - `scope_kind == "repo"` → `["code", "infrastructure_as_code", "eol", "dependency", "secret"]` (cloud findings aren't tied to repos in the backend, so they only surface under team scope)
-- `status`: `"OPEN"`
+- `status`: `"open"`
 - `order_by`: `"priorityScore"` - Don't filter by severity separately.
 - `limit`: 5
 
