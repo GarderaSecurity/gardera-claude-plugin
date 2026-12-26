@@ -99,10 +99,8 @@ If absent, look for likely candidates first: run `ls -d ~/src ~/code ~/projects 
 Call `list_findings` with:
 - Scope: from Step 0, pass either `team_ids: <scope_value>` (Branch A) or `repository_ids: <scope_value>` (Branch B). Use whichever matches the resolved `scope_kind`.
 - `type`:
-  - `scope_kind == "team"` → `["code", "deep_code", "infrastructure_as_code", "eol", "dependency", "secret", "cloud_security"]`
-  - `scope_kind == "repo"` → `["code", "deep_code", "infrastructure_as_code", "eol", "dependency", "secret"]` (cloud findings aren't tied to repos in the backend, so they only surface under team scope)
-
-  `deep_code` findings are the AI SAST findings (`get_findings` returns their type as `DeepCode`). Treat them as code findings everywhere below.
+  - `scope_kind == "team"` → `["code", "infrastructure_as_code", "eol", "dependency", "secret", "cloud_security"]`
+  - `scope_kind == "repo"` → `["code", "infrastructure_as_code", "eol", "dependency", "secret"]` (cloud findings aren't tied to repos in the backend, so they only surface under team scope)
 - `status`: `"OPEN"`
 - `order_by`: `"priorityScore"` - Don't filter by severity separately.
 - `limit`: 5
@@ -113,7 +111,7 @@ For the selected findings, call `get_findings([descriptor1, descriptor2, ...])` 
 
 ### Common fixes
 
-Some organizations group AI SAST findings by root cause, and a group gets one common fix: one change that closes several findings. `get_findings` then returns `common_fix` on that fix, inside the finding's `codeFixes`, with `id` (which common fix it is), `finding_descriptors` (the open findings the same edits close, this one first, at most 50), `finding_count` (the whole number) and `earlier_grouping` (see below). Most organizations have no grouping: no fix has `common_fix`, and everything below works as it always did.
+Some organizations group the findings of GardCode's AI code analysis by root cause, and a group gets one common fix: one change that closes several findings. `get_findings` then returns `common_fix` on that fix, inside the finding's `codeFixes`, with `id` (which common fix it is), `finding_descriptors` (the open findings the same edits close, this one first, at most 50), `finding_count` (the whole number) and `earlier_grouping` (see below). Most organizations have no grouping: no fix has `common_fix`, and everything below works as it always did.
 
 A common fix is identified by `common_fix.id`. Two findings share a common fix only when that value is equal. Do not use `root_cause.id` for this: a later scan can move a finding to another root cause group, or to none, while an earlier group's fix still closes it, so a finding can carry a `common_fix` with no `root_cause`, or beside a `root_cause` the fix was not written for. `common_fix.earlier_grouping` is `true` on such a finding. A fix that has no `common_fix.id` (an older server) is identified by its finding's `root_cause.id` together with `common_fix.part` instead; decide this per fix, and never treat a fix with an `id` and a fix without one as the same common fix. Do not compare their `finding_descriptors`: each list starts with its own finding and is cut at 50, so two lists of one fix differ. A group's fix can come in parts (part 1, 2, 3); each part is a common fix of its own and closes only its own findings.
 
